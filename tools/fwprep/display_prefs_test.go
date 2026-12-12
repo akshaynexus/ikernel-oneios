@@ -53,7 +53,7 @@ func TestPrepareVirtualDisplay(t *testing.T) {
 					t.Fatal(err)
 				}
 				var m map[string]any
-				if _, err := plist.Unmarshal(raw, &m); err != nil || m["CAEnableDeepFramebuffer"] != false {
+				if _, err := plist.Unmarshal(raw, &m); err != nil || m["CAEnableDeepFramebuffer"] != false || m["CAEnableFramebufferCompression"] != false || m["CAEnableIOSurfaceCompression"] != false {
 					t.Fatalf("wrong scanout preference in %s: %#v %v", rel, m, err)
 				}
 			}

@@ -34,6 +34,7 @@ func prepareVirtualDisplay(root string) error {
 		return nil
 	}
 	prefs := filepath.Join(root, "private/var")
+	scanoutKeys := []string{"CAEnableDeepFramebuffer", "CAEnableFramebufferCompression", "CAEnableIOSurfaceCompression"}
 	for _, who := range []string{"mobile", "root"} {
 		dir := filepath.Join(prefs, who, "Library/Preferences")
 		if err := setDisplayPreference(dir, "com.apple.coreanimation", "CAEnableMedina"); err != nil {
@@ -43,15 +44,15 @@ func prepareVirtualDisplay(root string) error {
 		// managed preference. BackBoard's domain and ordinary globals reach the
 		// compositor before it creates the first IOSurfaces.
 		for _, domain := range []string{"com.apple.backboardd", ".GlobalPreferences"} {
-			if err := setDisplayPreference(dir, domain, "CAEnableDeepFramebuffer"); err != nil {
+			if err := setDisplayPreference(dir, domain, scanoutKeys...); err != nil {
 				return err
 			}
 		}
 	}
-	return setDisplayPreference(filepath.Join(prefs, "preferences"), ".GlobalPreferences", "CAEnableDeepFramebuffer")
+	return setDisplayPreference(filepath.Join(prefs, "preferences"), ".GlobalPreferences", scanoutKeys...)
 }
 
-func setDisplayPreference(dir, domain, key string) error {
+func setDisplayPreference(dir, domain string, keys ...string) error {
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		return err
 	}
@@ -66,10 +67,16 @@ func setDisplayPreference(dir, domain, key string) error {
 	case !os.IsNotExist(err):
 		return err
 	}
-	if current, ok := values[key].(bool); ok && !current {
+	dirty := false
+	for _, key := range keys {
+		if current, ok := values[key].(bool); !ok || current {
+			values[key] = false
+			dirty = true
+		}
+	}
+	if !dirty {
 		return nil
 	}
-	values[key] = false
 	data, err := plist.Marshal(values, plist.BinaryFormat)
 	if err != nil {
 		return err
