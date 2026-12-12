@@ -93,3 +93,20 @@ an occupied page, and cleanup after a simulated final-protection failure.
 This consumer is test-only and cannot be linked into the production crate.
 It does not execute a guest instruction or parse Apple files. There is no
 Android mapping verification, seccomp/trap setup, signing change or phone boot.
+
+## Single staged startup inspection entry
+
+Run `ikernel-loader plan STAGED_ROOT /sbin/launchd [PAGE_SIZE]` to inspect a
+trusted staged root. The host and Android builds use the same entry. A successful
+plan reports segment counts, byte budget, and the planned ARM64 PC/SP. Like the
+reference's standalone dyld entry, the remaining general registers start at
+zero. A zero exit status means the plan is valid; the output still says
+`NOT READY: guest not started`. There is no run subcommand.
+
+The command does not inherit the host's environment into the guest or read
+untrusted executable paths outside the staged root. It does not reserve live
+mappings, enter an ARM64 context, start a guest, or certify image signatures.
+To reach a real Android boot the remaining work includes a confined production
+mapping process, signature and policy enforcement, shared cache and commpage,
+and a Darwin trap/IPC path wired into process execution. This CLI is not wired
+into a OneiOS build, APK, switch, or release.
