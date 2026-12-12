@@ -42,3 +42,8 @@ deep framebuffers that the display bridge rejected. The app now also sets
 the ordinary guest BackBoard and global deep-framebuffer preferences so the
 existing single-plane presentation path can be used. Guest resolution and
 GPU execution stay unchanged.
+
+The settings-only test still submitted two-plane scanout buffers on the S24.
+The GPU-only XR10 test path keeps CPU layout validation intact and never
+reads planar images as packed pixels. It still needs a phone presentation
+result before it is considered a fix.

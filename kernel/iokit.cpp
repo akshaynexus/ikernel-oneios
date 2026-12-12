@@ -1254,9 +1254,29 @@ void present(uint32_t swap_id, uint32_t surface_id, bool by_host = false, bool* 
         !__builtin_mul_overflow(uint64_t{h - 1}, lay.bytes_per_row, &tail_rows) &&
         tail_rows <= lay.alloc_size && row_bytes <= lay.alloc_size - tail_rows;
     if (!valid_layout) {
+      // The CPU panel reader cannot use the V54AP compositor's XR10 color
+      // plane plus alpha plane. Keep that restriction on CPU reads, not on
+      // the GPU present path, which already owns the imported IOSurface.
+      constexpr uint32_t kBGR10A8 = 0x62336138;  // 'b3a8'
+      const auto in_allocation = [&](const iosurface::Plane& plane) {
+        return plane.width && plane.height && plane.bytes_per_row && plane.size &&
+            plane.offset <= lay.alloc_size && plane.size <= lay.alloc_size - plane.offset;
+      };
+      if (by_host && lay.pixel_format == kBGR10A8 && lay.plane_count == 2 &&
+          w && h && lay.width <= 8192 && lay.height <= 8192 &&
+          in_allocation(lay.planes[0]) && in_allocation(lay.planes[1]) &&
+          lay.planes[0].offset + lay.planes[0].size <= lay.planes[1].offset) {
+        const uint64_t period_ns = hostlink::g_refresh_hz > 0 ? 1000000000ull / hostlink::g_refresh_hz : 0;
+        const bool on_host = gpu::present_surface(surface_id, copied, since_ns, period_ns);
+        iosurface::unhold(surface_id);
+        g_front_on_host.store(on_host);
+        if (!said_before(0xF84B3341))
+          logf("framebuffer: two-plane XR10 GPU present %s", on_host ? "submitted" : "refused");
+        return;
+      }
       ILOG(kMissing,
-           "framebuffer: swap %u surface %u invalid layout (%ux%u, bpe=%u, stride=%llu, planes=%u, elem=%ux%u, alloc=%llu)",
-           swap_id, surface_id, w, h, lay.bytes_per_element,
+           "framebuffer: swap %u surface %u invalid layout (%ux%u, format=%#x, bpe=%u, stride=%llu, planes=%u, elem=%ux%u, alloc=%llu)",
+           swap_id, surface_id, w, h, lay.pixel_format, lay.bytes_per_element,
            static_cast<unsigned long long>(lay.bytes_per_row), lay.plane_count,
            lay.element_width, lay.element_height, static_cast<unsigned long long>(lay.alloc_size));
       iosurface::unhold(surface_id);
