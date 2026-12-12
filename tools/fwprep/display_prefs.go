@@ -33,33 +33,46 @@ func prepareVirtualDisplay(root string) error {
 	if !found {
 		return nil
 	}
+	prefs := filepath.Join(root, "private/var")
 	for _, who := range []string{"mobile", "root"} {
-		dir := filepath.Join(root, "private/var", who, "Library/Preferences")
-		if err := os.MkdirAll(dir, 0755); err != nil {
+		dir := filepath.Join(prefs, who, "Library/Preferences")
+		if err := setDisplayPreference(dir, "com.apple.coreanimation", "CAEnableMedina"); err != nil {
 			return err
 		}
-		p := filepath.Join(dir, "com.apple.coreanimation.plist")
-		values := map[string]any{}
-		raw, err := os.ReadFile(p)
-		switch {
-		case err == nil:
-			if _, err := plist.Unmarshal(raw, &values); err != nil {
-				return fmt.Errorf("Core Animation preference for %s: %w", who, err)
+		// This firmware chose a two-plane deep front buffer despite the existing
+		// managed preference. BackBoard's domain and ordinary globals reach the
+		// compositor before it creates the first IOSurfaces.
+		for _, domain := range []string{"com.apple.backboardd", ".GlobalPreferences"} {
+			if err := setDisplayPreference(dir, domain, "CAEnableDeepFramebuffer"); err != nil {
+				return err
 			}
-		case !os.IsNotExist(err):
-			return err
-		}
-		if current, ok := values["CAEnableMedina"].(bool); ok && !current {
-			continue
-		}
-		values["CAEnableMedina"] = false
-		data, err := plist.Marshal(values, plist.BinaryFormat)
-		if err != nil {
-			return err
-		}
-		if err := writeFileAtomic(p, data); err != nil {
-			return err
 		}
 	}
-	return nil
+	return setDisplayPreference(filepath.Join(prefs, "preferences"), ".GlobalPreferences", "CAEnableDeepFramebuffer")
+}
+
+func setDisplayPreference(dir, domain, key string) error {
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		return err
+	}
+	p := filepath.Join(dir, domain+".plist")
+	values := map[string]any{}
+	raw, err := os.ReadFile(p)
+	switch {
+	case err == nil:
+		if _, err := plist.Unmarshal(raw, &values); err != nil {
+			return fmt.Errorf("display preference %s: %w", p, err)
+		}
+	case !os.IsNotExist(err):
+		return err
+	}
+	if current, ok := values[key].(bool); ok && !current {
+		return nil
+	}
+	values[key] = false
+	data, err := plist.Marshal(values, plist.BinaryFormat)
+	if err != nil {
+		return err
+	}
+	return writeFileAtomic(p, data)
 }

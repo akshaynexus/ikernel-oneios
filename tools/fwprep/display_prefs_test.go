@@ -35,6 +35,28 @@ func TestPrepareVirtualDisplay(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+			for _, rel := range []string{
+				"mobile/Library/Preferences/com.apple.backboardd.plist",
+				"mobile/Library/Preferences/.GlobalPreferences.plist",
+				"root/Library/Preferences/com.apple.backboardd.plist",
+				"root/Library/Preferences/.GlobalPreferences.plist",
+				"preferences/.GlobalPreferences.plist",
+			} {
+				raw, err := os.ReadFile(filepath.Join(root, "private/var", rel))
+				if model != "iPhone18,2" {
+					if !os.IsNotExist(err) {
+						t.Fatalf("other model affected at %s: %v", rel, err)
+					}
+					continue
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				var m map[string]any
+				if _, err := plist.Unmarshal(raw, &m); err != nil || m["CAEnableDeepFramebuffer"] != false {
+					t.Fatalf("wrong scanout preference in %s: %#v %v", rel, m, err)
+				}
+			}
 			for _, who := range []string{"mobile", "root"} {
 				file := filepath.Join(root, "private/var", who, "Library/Preferences/com.apple.coreanimation.plist")
 				raw, err := os.ReadFile(file)

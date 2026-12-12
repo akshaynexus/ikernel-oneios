@@ -36,3 +36,9 @@ prepared image, and leaves Android Camera2 permissions and Android's system
 privacy indicator in place. Camera/microphone indicator rendering inside
 iOS is not yet verified. No reset or firmware download is required for this
 setting. The separate GNSS service crash remains outside this change.
+
+The clean V54AP boot reached the Home Screen internally but produced two-plane
+deep framebuffers that the display bridge rejected. The app now also sets
+the ordinary guest BackBoard and global deep-framebuffer preferences so the
+existing single-plane presentation path can be used. Guest resolution and
+GPU execution stay unchanged.
