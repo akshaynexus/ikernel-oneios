@@ -4,6 +4,7 @@
 
 #![deny(unsafe_code)]
 
+pub mod motion;
 pub mod trap;
 
 #[cfg(all(

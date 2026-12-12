@@ -22,3 +22,18 @@ checked atomic slot indices. Their virtual addresses can differ. A host test
 passes the descriptor to a separate process and verifies visibility both ways.
 Port objects, rights tables and blocking notification still need to move onto
 shared storage before cross-process Mach messages can run.
+
+## OneiOS physical motion endpoint
+
+`motion::request_snapshot` exchanges one eight-byte ONMO request and one
+80-byte ONMO reply on a private motion stream opened by the session. The
+reply has fixed accelerometer, gyroscope and magnetometer slots in g, rad/s
+and µT. A presence mask identifies samples currently available. Each reading
+retains its capture clock as unknown, SSC ticks or host monotonic nanoseconds.
+The caller owns the stream deadline and closes it after an incomplete or
+malformed exchange.
+
+This client decodes physical readings for the future IOKit sensor provider.
+The host fixture tests cover framing, fragmented replies, timestamp
+provenance and rejection of invalid data. The native runner has yet to pass
+the endpoint to a guest service or validate sensor delivery on a phone.
