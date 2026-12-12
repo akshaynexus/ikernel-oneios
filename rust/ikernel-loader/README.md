@@ -27,3 +27,22 @@ Neither One UI nor the hosted OneiOS backend is changed.
 
 Run `cargo test --offline` from this directory with Rust 1.87 or newer. Tests
 use synthetic inputs only. No phone boot was attempted.
+
+## Standalone dyld startup plan
+
+`startup::prepare_startup` combines the executable and its standalone linker,
+checks page-aligned slides against a caller-provided guest address range and
+reservations, and rejects collisions with the fixed page-zero guard or stack.
+It reports dyld's slid thread PC separately from the executable's main entry.
+The serialized little-endian stack follows iDroid's dynamic entry layout:
+Mach header, argc, argv, envp and apple vectors with null terminators, string
+bytes above the vectors, and a 16-byte-aligned initial stack pointer. Like
+iDroid, it reserves an 8 MiB stack and one guard page; `DEFAULT_STACK_TOP`
+provides the reference placement.
+
+The caller resolves both images inside the guest root before passing their
+bytes to this planner. It must provide legitimate auxiliary metadata where
+needed; the planner does not invent file identities, signatures or entropy.
+It does not map pages, start dyld, resolve symlinks, implement the Darwin
+shared cache or native traps, or enforce code signing. This path has no
+phone boot or performance verification.

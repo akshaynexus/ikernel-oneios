@@ -371,3 +371,180 @@ fn rejects_bad_dylinker_paths_offsets_and_duplicates() {
         Err(Error::DuplicateDylinker)
     );
 }
+
+fn startup(
+    dyld_path: &[u8],
+    dyld_pc: Option<u64>,
+    exe_slide: u64,
+    dyld_slide: u64,
+    reserved: &[Range<u64>],
+    strings: crate::startup::ProcessStrings<'_>,
+) -> Result<crate::startup::StartupPlan, crate::startup::StartupError> {
+    use crate::startup::{prepare_startup, GuestImage, GuestLayout, DEFAULT_STACK_TOP};
+    let exe = image(
+        ImageKind::Executable,
+        vec![
+            segment(b"__PAGEZERO", 0, TEXT, 0, 0, 0),
+            text(),
+            dyld_command(b"/usr/lib/dyld"),
+            main_command(0x1000, 0),
+        ],
+    );
+    let mut dyld_commands = vec![segment(b"__TEXT", 0, PAGE, 0, PAGE, 5)];
+    if let Some(pc) = dyld_pc {
+        dyld_commands.push(thread(pc));
+    }
+    let dyld = image(ImageKind::DynamicLinker, dyld_commands);
+    prepare_startup(
+        GuestImage {
+            guest_path: b"/sbin/launchd",
+            bytes: &exe,
+        },
+        GuestImage {
+            guest_path: dyld_path,
+            bytes: &dyld,
+        },
+        GuestLayout {
+            page_size: PAGE,
+            address_space: 0..0x200000000,
+            reserved,
+            executable_slide: exe_slide,
+            dylinker_slide: dyld_slide,
+            stack_top: DEFAULT_STACK_TOP,
+        },
+        strings,
+    )
+}
+
+fn empty_strings() -> crate::startup::ProcessStrings<'static> {
+    crate::startup::ProcessStrings {
+        arguments: &[],
+        environment: &[],
+        apple: &[],
+    }
+}
+
+#[test]
+fn computes_slid_dyld_entry_and_a_darwin_initial_stack() {
+    use crate::startup::{ProcessStrings, DEFAULT_STACK_SIZE, DEFAULT_STACK_TOP};
+    let image = startup(
+        b"/usr/lib/dyld",
+        Some(0x1000),
+        PAGE,
+        TEXT + 4 * PAGE,
+        &[],
+        ProcessStrings {
+            arguments: &[b"launchd", b"arg2"],
+            environment: &[b"KEY=value"],
+            apple: &[b"fixture=yes"],
+        },
+    )
+    .unwrap();
+    assert_eq!(image.pc, TEXT + 4 * PAGE + 0x1000);
+    assert_eq!(
+        image.executable.main_entry.unwrap().address,
+        TEXT + PAGE + 0x1000
+    );
+    assert_eq!(image.executable.page_zero, Some(0..TEXT));
+    let stack = image.stack;
+    let lo = DEFAULT_STACK_TOP - DEFAULT_STACK_SIZE;
+    assert_eq!(stack.range, lo..DEFAULT_STACK_TOP);
+    assert_eq!(stack.guard, lo - PAGE..lo);
+    assert_eq!(stack.sp % 16, 0);
+    assert_eq!(stack.bytes.len() as u64 + stack.sp, DEFAULT_STACK_TOP);
+    let pointer = |i: usize| u64le(&stack.bytes, i * 8);
+    let string = |i| {
+        let offset = (pointer(i) - stack.sp) as usize;
+        let bytes = &stack.bytes[offset..];
+        &bytes[..bytes.iter().position(|&b| b == 0).unwrap()]
+    };
+    assert_eq!(pointer(0), TEXT + PAGE);
+    assert_eq!(pointer(1), 2);
+    assert_eq!(string(2), b"launchd");
+    assert_eq!(string(3), b"arg2");
+    assert_eq!(pointer(4), 0);
+    assert_eq!(string(5), b"KEY=value");
+    assert_eq!(pointer(6), 0);
+    assert_eq!(string(7), b"executable_path=/sbin/launchd");
+    assert_eq!(string(8), b"fixture=yes");
+    assert_eq!(pointer(9), 0);
+}
+
+#[test]
+fn startup_rejects_dyld_mismatch_and_missing_pc() {
+    use crate::startup::StartupError;
+    assert_eq!(
+        startup(
+            b"/usr/lib/not-dyld",
+            Some(0x1000),
+            0,
+            TEXT + PAGE,
+            &[],
+            empty_strings()
+        ),
+        Err(StartupError::UnexpectedDylinker)
+    );
+    assert_eq!(
+        startup(b"/usr/lib/dyld", None, 0, TEXT + PAGE, &[], empty_strings()),
+        Err(StartupError::MissingDylinkerEntry)
+    );
+}
+
+#[test]
+fn startup_rejects_collisions_and_slide_errors() {
+    use crate::startup::{StartupError, DEFAULT_STACK_SIZE, DEFAULT_STACK_TOP};
+    let run = |slide, reserved: &[Range<u64>]| {
+        startup(
+            b"/usr/lib/dyld",
+            Some(0x1000),
+            0,
+            slide,
+            reserved,
+            empty_strings(),
+        )
+    };
+    assert_eq!(run(TEXT, &[]), Err(StartupError::AddressCollision));
+    assert_eq!(run(TEXT - PAGE, &[]), Err(StartupError::AddressCollision));
+    let guard_lo = DEFAULT_STACK_TOP - DEFAULT_STACK_SIZE - PAGE;
+    assert_eq!(run(guard_lo, &[]), Err(StartupError::AddressCollision));
+    let reserved = guard_lo..guard_lo + PAGE;
+    assert_eq!(
+        run(TEXT + PAGE, std::slice::from_ref(&reserved)),
+        Err(StartupError::AddressCollision)
+    );
+    assert_eq!(run(TEXT + 1, &[]), Err(StartupError::InvalidLayout));
+    assert_eq!(run(0x200000000, &[]), Err(StartupError::InvalidLayout));
+    assert_eq!(
+        run(u64::MAX - PAGE + 1, &[]),
+        Err(StartupError::InvalidLayout)
+    );
+}
+
+#[test]
+fn startup_rejects_embedded_nuls_reserved_keys_and_stack_overflow() {
+    use crate::startup::{ProcessStrings, StartupError, DEFAULT_STACK_SIZE};
+    let run = |arguments: &[&[u8]], apple: &[&[u8]]| {
+        startup(
+            b"/usr/lib/dyld",
+            Some(0x1000),
+            0,
+            TEXT + PAGE,
+            &[],
+            ProcessStrings {
+                arguments,
+                environment: &[],
+                apple,
+            },
+        )
+    };
+    assert_eq!(
+        run(&[b"bad\0arg".as_slice()], &[]),
+        Err(StartupError::InvalidString)
+    );
+    assert_eq!(
+        run(&[], &[b"executable_path=/other".as_slice()]),
+        Err(StartupError::InvalidString)
+    );
+    let huge = vec![b'x'; DEFAULT_STACK_SIZE as usize];
+    assert_eq!(run(&[&huge], &[]), Err(StartupError::StackOverflow));
+}

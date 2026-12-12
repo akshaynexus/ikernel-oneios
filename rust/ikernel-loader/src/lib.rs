@@ -7,6 +7,7 @@
 use std::ops::Range;
 
 mod fat;
+pub mod startup;
 pub use fat::SliceSelection;
 
 const HEADER: usize = 32;
@@ -252,13 +253,7 @@ pub fn plan_with_selection(
                     .position(|&byte| byte == 0)
                     .ok_or(Error::InvalidDylinker)?;
                 let path = &string[..end];
-                if offset < 12
-                    || path.first() != Some(&b'/')
-                    || path.len() > 1023
-                    || path[1..]
-                        .split(|&byte| byte == b'/')
-                        .any(|part| part.is_empty() || part == b"." || part == b"..")
-                {
+                if offset < 12 || !valid_guest_path(path) {
                     return Err(Error::InvalidDylinker);
                 }
                 dylinker_path = Some(path.to_vec());
@@ -368,6 +363,15 @@ pub fn plan_with_selection(
         dylinker_path,
         platform: platform.unwrap_or(2),
     })
+}
+
+fn valid_guest_path(path: &[u8]) -> bool {
+    path.first() == Some(&b'/')
+        && path.len() <= 1023
+        && !path.contains(&0)
+        && !path[1..]
+            .split(|&byte| byte == b'/')
+            .any(|part| part.is_empty() || part == b"." || part == b"..")
 }
 
 #[cfg(test)]
