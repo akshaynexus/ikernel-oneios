@@ -107,6 +107,16 @@ The command does not inherit the host's environment into the guest or read
 untrusted executable paths outside the staged root. It does not reserve live
 mappings, enter an ARM64 context, start a guest, or certify image signatures.
 To reach a real Android boot the remaining work includes a confined production
-mapping process, signature and policy enforcement, shared cache and commpage,
+mapping process, signature and policy enforcement, shared cache and live commpage mapping,
 and a Darwin trap/IPC path wired into process execution. This CLI is not wired
 into a OneiOS build, APK, switch, or release.
+
+## ARM64 commpage
+
+The staged planner reserves the two fixed 16 KiB commpage ranges from
+`kernel/vm.h` and rejects code or stacks that overlap either range. The
+`commpage` module encodes the bytes from `kernel/commpage.cpp` and converts
+host counter ticks to the 24 MHz Darwin timebase. It advertises direct counter
+access only when the host counter runs at 24 MHz. The future ARM64 runner
+supplies the host capabilities and clock samples and installs both pages with
+guest read-only protection.

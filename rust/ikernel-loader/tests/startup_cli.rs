@@ -107,3 +107,26 @@ fn command_plans_a_real_synthetic_file_pair_but_never_runs_it() {
     assert_eq!(missing.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&missing.stderr).contains("NOT READY: guest not started"));
 }
+
+#[test]
+fn staged_image_cannot_overlap_either_commpage() {
+    use ikernel_loader::commpage::RESERVED;
+
+    let root = Temp::new();
+    fs::create_dir_all(root.0.join("usr/lib")).unwrap();
+    fs::create_dir(root.0.join("sbin")).unwrap();
+    fs::write(root.0.join("usr/lib/dyld"), fake_image(true)).unwrap();
+    for page in RESERVED {
+        let mut image = fake_image(false);
+        put64(&mut image, 32 + 24, page.start);
+        fs::write(root.0.join("sbin/launchd"), image).unwrap();
+        let result = Command::new(env!("CARGO_BIN_EXE_ikernel-loader"))
+            .args(["plan"])
+            .arg(&root.0)
+            .arg("/sbin/launchd")
+            .output()
+            .unwrap();
+        assert_eq!(result.status.code(), Some(1));
+        assert!(String::from_utf8_lossy(&result.stderr).contains("AddressCollision"));
+    }
+}

@@ -7,6 +7,7 @@
 
 use std::ops::Range;
 
+pub mod commpage;
 mod fat;
 #[cfg(all(
     any(target_os = "linux", target_os = "android"),

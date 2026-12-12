@@ -2,6 +2,7 @@
 
 //! Host/Android staged startup inspection. This has no execution or mapping path.
 
+use crate::commpage;
 use crate::input::{GuestRoot, InputError, MAX_INPUT_BYTES};
 use crate::materialize::{prepare_materialization, MaterializeError};
 use crate::startup::{GuestLayout, ProcessStrings, DEFAULT_STACK_TOP};
@@ -73,7 +74,7 @@ pub fn inspect(
         GuestLayout {
             page_size: options.page_size,
             address_space: 0..GUEST_END, // Only a no-access page-zero guard may use the low region.
-            reserved: &[],
+            reserved: &commpage::RESERVED,
             executable_slide: 0,
             dylinker_slide: options.dylinker_slide,
             stack_top: DEFAULT_STACK_TOP,
