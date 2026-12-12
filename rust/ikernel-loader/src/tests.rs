@@ -548,3 +548,140 @@ fn startup_rejects_embedded_nuls_reserved_keys_and_stack_overflow() {
     let huge = vec![b'x'; DEFAULT_STACK_SIZE as usize];
     assert_eq!(run(&[&huge], &[]), Err(StartupError::StackOverflow));
 }
+
+fn materialize<'a>(
+    executable: &'a [u8],
+    dyld: &'a [u8],
+    limit: u64,
+) -> Result<crate::materialize::Materialization<'a>, crate::materialize::MaterializeError> {
+    use crate::materialize::prepare_materialization;
+    use crate::startup::{GuestImage, GuestLayout, DEFAULT_STACK_TOP};
+    prepare_materialization(
+        GuestImage {
+            guest_path: b"/sbin/launchd",
+            bytes: executable,
+        },
+        GuestImage {
+            guest_path: b"/usr/lib/dyld",
+            bytes: dyld,
+        },
+        GuestLayout {
+            page_size: PAGE,
+            address_space: 0..0x200000000,
+            reserved: &[],
+            executable_slide: 0,
+            dylinker_slide: TEXT + 8 * PAGE,
+            stack_top: DEFAULT_STACK_TOP,
+        },
+        empty_strings(),
+        limit,
+    )
+}
+
+fn material_exe(text: Vec<u8>) -> Vec<u8> {
+    image(
+        ImageKind::Executable,
+        vec![
+            text,
+            dyld_command(b"/usr/lib/dyld"),
+            segment(b"__DATA", TEXT + PAGE, 2 * PAGE, PAGE, PAGE / 2, 3),
+        ],
+    )
+}
+
+fn material_dyld() -> Vec<u8> {
+    let mut data = image(
+        ImageKind::DynamicLinker,
+        vec![segment(b"__TEXT", 0, PAGE, 0, PAGE - 16, 5), thread(0x1000)],
+    );
+    data[0x1000] = 0x42;
+    data[PAGE as usize - 16] = 0xb0;
+    data
+}
+
+#[test]
+fn materializes_file_payload_and_clears_zero_tails_from_fat_exe_and_dyld() {
+    use crate::materialize::Source;
+    use crate::startup::DEFAULT_STACK_SIZE;
+    let mut thin = material_exe(text());
+    thin[PAGE as usize..].fill(0x77);
+    put32(&mut thin, 8, 0);
+    let mut fat = universal(false);
+    fat[PAGE as usize..(3 * PAGE) as usize].copy_from_slice(&thin);
+    let dyld = material_dyld();
+    let state = materialize(&fat, &dyld, DEFAULT_STACK_SIZE + 4 * PAGE).unwrap();
+    assert_eq!(state.committed_bytes(), DEFAULT_STACK_SIZE + 4 * PAGE);
+    let data = &state.executable()[1];
+    assert_eq!(data.vm(), TEXT + PAGE..TEXT + 3 * PAGE);
+    assert_eq!(
+        data.source(),
+        &Source::Executable(2 * PAGE..2 * PAGE + PAGE / 2)
+    );
+    assert_eq!(data.initial_protection().bits(), 3);
+    assert_eq!(data.maximum_protection().bits(), 3);
+    assert_eq!(data.zero_prefix(), 0);
+    assert_eq!(data.zero_suffix(), 3 * PAGE as usize / 2);
+    let mut buffer = vec![0xab; (2 * PAGE) as usize];
+    data.write_to(&mut buffer).unwrap();
+    assert!(buffer[..PAGE as usize / 2].iter().all(|&byte| byte == 0x77));
+    assert!(buffer[PAGE as usize / 2..].iter().all(|&byte| byte == 0));
+    let dyld = &state.dylinker()[0];
+    assert_eq!(dyld.source(), &Source::DynamicLinker(0..PAGE - 16));
+    assert_eq!(dyld.initial_protection().bits(), 5);
+    let mut bytes = vec![0xab; PAGE as usize];
+    dyld.write_to(&mut bytes).unwrap();
+    assert_eq!(bytes[0x1000], 0x42);
+    assert!(bytes[PAGE as usize - 16..].iter().all(|&byte| byte == 0));
+}
+
+#[test]
+fn materializes_stack_at_top_of_zeroed_writable_range() {
+    use crate::materialize::Source;
+    let exe = material_exe(text());
+    let dyld = material_dyld();
+    let state = materialize(&exe, &dyld, u64::MAX).unwrap();
+    let stack = state.stack();
+    assert_eq!(stack.source(), &Source::Stack);
+    assert_eq!(stack.initial_protection().bits(), 3);
+    assert_eq!(stack.zero_suffix(), 0);
+    let mut buffer = vec![0xab; crate::startup::DEFAULT_STACK_SIZE as usize];
+    stack.write_to(&mut buffer).unwrap();
+    assert!(buffer[..stack.zero_prefix()].iter().all(|&byte| byte == 0));
+    assert_eq!(&buffer[stack.zero_prefix()..], &state.startup().stack.bytes);
+}
+
+#[test]
+fn materialization_refuses_initial_or_maximum_wx_and_enforces_budget() {
+    use crate::materialize::MaterializeError;
+    let dyld = material_dyld();
+    let exe = material_exe(text());
+    assert_eq!(
+        materialize(&exe, &dyld, 128).unwrap_err(),
+        MaterializeError::MappingLimit
+    );
+    let mut wx = text();
+    put32(&mut wx, 56, 7);
+    assert_eq!(
+        materialize(&material_exe(wx.clone()), &dyld, u64::MAX).unwrap_err(),
+        MaterializeError::WritableExecutable
+    );
+    put32(&mut wx, 60, 7);
+    assert_eq!(
+        materialize(&material_exe(wx), &dyld, u64::MAX).unwrap_err(),
+        MaterializeError::WritableExecutable
+    );
+}
+
+#[test]
+fn materialization_does_not_touch_wrong_size_destination() {
+    use crate::materialize::MaterializeError;
+    let exe = material_exe(text());
+    let dyld = material_dyld();
+    let state = materialize(&exe, &dyld, u64::MAX).unwrap();
+    let mut wrong = [0xdb; 32];
+    assert_eq!(
+        state.executable()[0].write_to(&mut wrong),
+        Err(MaterializeError::WrongOutputLength)
+    );
+    assert_eq!(wrong, [0xdb; 32]);
+}

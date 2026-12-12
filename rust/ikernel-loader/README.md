@@ -46,3 +46,19 @@ needed; the planner does not invent file identities, signatures or entropy.
 It does not map pages, start dyld, resolve symlinks, implement the Darwin
 shared cache or native traps, or enforce code signing. This path has no
 phone boot or performance verification.
+
+## Byte materialization recipes
+
+`materialize::prepare_materialization` creates a checked startup plan from the
+same immutable image bytes it borrows. Each segment recipe carries its exact
+guest VM extent, absolute container file range (including any FAT slice base),
+initial and maximum permissions, and explicit zero fill. The stack recipe places
+the serialized startup data at the top of a zero-filled writable stack. Guards
+are ranges in the startup plan, not writable recipes. A session limit covers
+every non-guard segment and the complete stack, including zero-filled pages.
+
+`Region::write_to` works only on an ordinary caller-provided byte buffer and
+requires its exact extent; it does not map pages, call mprotect, or execute any
+bytes. The recipe refuses write-plus-execute in either permission set, even if
+a particular dyld image might never request its advertised maximum. This is an
+intentional fail-closed difference, not a claim of iDroid or iOS image parity.

@@ -7,6 +7,7 @@
 use std::ops::Range;
 
 mod fat;
+pub mod materialize;
 pub mod startup;
 pub use fat::SliceSelection;
 
