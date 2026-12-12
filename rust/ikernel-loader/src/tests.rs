@@ -685,3 +685,123 @@ fn materialization_does_not_touch_wrong_size_destination() {
     );
     assert_eq!(wrong, [0xdb; 32]);
 }
+
+#[cfg(all(
+    any(target_os = "linux", target_os = "android"),
+    any(target_arch = "x86_64", target_arch = "aarch64")
+))]
+mod rooted_input {
+    use super::*;
+    use crate::input::{GuestRoot, InputError};
+    use std::fs::{self, DirBuilder, File};
+    use std::os::unix::fs::{symlink, DirBuilderExt};
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    struct Temp(PathBuf);
+
+    impl Temp {
+        fn new() -> Self {
+            static NEXT: AtomicU64 = AtomicU64::new(0);
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos();
+            let path = std::env::temp_dir().join(format!(
+                "ikernel-rooted-input-{}-{now}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            ));
+            DirBuilder::new().mode(0o700).create(&path).unwrap();
+            Self(path)
+        }
+
+        fn reader(&self) -> GuestRoot {
+            GuestRoot::from_directory(File::open(&self.0).unwrap()).unwrap()
+        }
+    }
+
+    impl Drop for Temp {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn rooted_pair_yields_the_actual_materialized_dyld_file_bytes() {
+        let root = Temp::new();
+        fs::create_dir_all(root.0.join("usr/lib")).unwrap();
+        fs::create_dir(root.0.join("sbin")).unwrap();
+        let exe = material_exe(text());
+        let dyld = material_dyld();
+        fs::write(root.0.join("sbin/launchd"), &exe).unwrap();
+        fs::write(root.0.join("usr/lib/dyld"), &dyld).unwrap();
+        let exact = (exe.len() + dyld.len()) as u64;
+        let inputs = root
+            .reader()
+            .read_pair(b"/sbin/launchd", PAGE, exact)
+            .unwrap();
+        assert_eq!(inputs.executable().bytes, exe);
+        assert_eq!(inputs.dylinker().guest_path, b"/usr/lib/dyld");
+        assert_eq!(inputs.dylinker().bytes, dyld);
+        let ready =
+            materialize(inputs.executable().bytes, inputs.dylinker().bytes, u64::MAX).unwrap();
+        let mut buffer = vec![0; PAGE as usize];
+        ready.dylinker()[0].write_to(&mut buffer).unwrap();
+        assert_eq!(buffer[0x1000], 0x42);
+        assert!(matches!(
+            root.reader().read_pair(b"/sbin/launchd", PAGE, exact - 1),
+            Err(InputError::TooLarge)
+        ));
+    }
+
+    #[test]
+    fn rooted_reader_refuses_leaf_and_directory_symlinks() {
+        let root = Temp::new();
+        let outside = Temp::new();
+        fs::write(outside.0.join("data"), b"outside").unwrap();
+        symlink(outside.0.join("data"), root.0.join("leaf")).unwrap();
+        symlink(&outside.0, root.0.join("dir")).unwrap();
+        assert!(matches!(
+            root.reader().read(b"/leaf", 64),
+            Err(InputError::Symlink)
+        ));
+        assert!(matches!(
+            root.reader().read(b"/dir/data", 64),
+            Err(InputError::Symlink)
+        ));
+    }
+
+    #[test]
+    fn rooted_reader_refuses_unsafe_paths_and_nonregular_storage() {
+        let root = Temp::new();
+        fs::write(root.0.join("file"), b"inside").unwrap();
+        fs::create_dir(root.0.join("dir")).unwrap();
+        let reader = root.reader();
+        for path in [
+            b"file".as_slice(),
+            b"/../file",
+            b"/dir//file",
+            b"/dir/./file",
+            b"/file\0ignored",
+        ] {
+            assert!(matches!(
+                reader.read(path, 64),
+                Err(InputError::InvalidGuestPath)
+            ));
+        }
+        assert!(matches!(
+            reader.read(b"/dir", 64),
+            Err(InputError::NotRegularFile)
+        ));
+        assert!(matches!(
+            reader.read(b"/file/data", 64),
+            Err(InputError::NotDirectory)
+        ));
+        assert!(matches!(
+            reader.read(b"/file", 4),
+            Err(InputError::TooLarge)
+        ));
+        assert_eq!(reader.read(b"/file", 6).unwrap(), b"inside");
+    }
+}

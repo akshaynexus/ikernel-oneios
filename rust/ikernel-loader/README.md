@@ -62,3 +62,20 @@ requires its exact extent; it does not map pages, call mprotect, or execute any
 bytes. The recipe refuses write-plus-execute in either permission set, even if
 a particular dyld image might never request its advertised maximum. This is an
 intentional fail-closed difference, not a claim of iDroid or iOS image parity.
+
+## Staged guest-root input
+
+On Linux and Android (x86-64 and AArch64), `input::GuestRoot` accepts an already
+opened trusted root directory. It walks one validated guest pathname component
+at a time from a pinned directory descriptor. It rejects all symlinks (even
+in-root links) and refuses non-regular files before opening for data I/O.
+`read_pair` obtains the dyld name from the executable and opens it in the same
+root. Snapshots are bounded by the caller's limit and a 128 MiB hard limit.
+
+The implementation requires genuine, accessible `/proc/self/fd`, and fails
+closed if it cannot open an entry there. It assumes a staged root whose directory
+ancestry, files and mounts are trusted and stable; it is not a confinement
+mechanism for concurrent hostile renames, injected mounts or hard-linked host
+files. A symlink-based guest image requires an explicit staged regular-file
+path before this reader can use it. Only the Linux host implementation was
+exercised; there is no Android/phone verification.
