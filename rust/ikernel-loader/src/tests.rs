@@ -192,3 +192,182 @@ fn rejects_unmapped_header_and_unsupported_protections() {
     put32(&mut cmd, 60, 7);
     assert_eq!(exec(vec![cmd]), Err(Error::InvalidSegment));
 }
+
+fn u32be(buf: &mut [u8], i: usize, x: u32) {
+    buf[i..i + 4].copy_from_slice(&x.to_be_bytes());
+}
+
+fn u64be(buf: &mut [u8], i: usize, x: u64) {
+    buf[i..i + 8].copy_from_slice(&x.to_be_bytes());
+}
+
+fn universal(wide: bool) -> Vec<u8> {
+    let width = if wide { 32 } else { 20 };
+    let mut out = vec![0; 5 * PAGE as usize];
+    u32be(&mut out, 0, if wide { 0xcafebabf } else { 0xcafebabe });
+    u32be(&mut out, 4, 2);
+    for (i, subtype) in [0, 0x8000_0002].into_iter().enumerate() {
+        let at = 8 + i * width;
+        let address = (1 + i as u64 * 2) * PAGE;
+        u32be(&mut out, at, ARM64);
+        u32be(&mut out, at + 4, subtype);
+        if wide {
+            u64be(&mut out, at + 8, address);
+            u64be(&mut out, at + 16, 2 * PAGE);
+            u32be(&mut out, at + 24, 14);
+        } else {
+            u32be(&mut out, at + 8, address as u32);
+            u32be(&mut out, at + 12, 2 * PAGE as u32);
+            u32be(&mut out, at + 16, 14);
+        }
+        let mut slice = image(ImageKind::Executable, vec![text()]);
+        put32(&mut slice, 8, subtype);
+        out[address as usize..(address + 2 * PAGE) as usize].copy_from_slice(&slice);
+    }
+    out
+}
+
+#[test]
+fn universal_slice_order_and_arm64e_preference_for_both_widths() {
+    for wide in [false, true] {
+        let data = universal(wide);
+        let first = plan(&data, ImageKind::Executable, PAGE).unwrap();
+        assert_eq!(first.slice, PAGE..3 * PAGE);
+        assert_eq!(first.segments[0].file, 0..PAGE);
+        let second = plan_with_selection(
+            &data,
+            ImageKind::Executable,
+            PAGE,
+            SliceSelection::PreferArm64e,
+        )
+        .unwrap();
+        assert_eq!(second.slice, 3 * PAGE..5 * PAGE);
+    }
+}
+
+#[test]
+fn rejects_universal_overlap_mismatched_cpu_and_whole_file_bleed() {
+    let mut data = universal(false);
+    u32be(&mut data, 20, 3 * PAGE as u32);
+    assert_eq!(
+        plan(&data, ImageKind::Executable, PAGE),
+        Err(Error::OverlappingFatSlices)
+    );
+    let mut data = universal(false);
+    put32(&mut data, PAGE as usize + 4, 7);
+    assert_eq!(
+        plan(&data, ImageKind::Executable, PAGE),
+        Err(Error::InvalidFatSlice)
+    );
+    let mut data = universal(false);
+    u32be(&mut data, 20, PAGE as u32 / 2);
+    assert_eq!(
+        plan(&data, ImageKind::Executable, PAGE),
+        Err(Error::InvalidSegment)
+    );
+}
+
+#[test]
+fn rejects_universal_table_alignment_and_overflow() {
+    let data = universal(false);
+    assert_eq!(
+        plan(&data[..20], ImageKind::Executable, PAGE),
+        Err(Error::InvalidFatTable)
+    );
+    let mut data = universal(false);
+    u32be(&mut data, 16, PAGE as u32 + 1);
+    assert_eq!(
+        plan(&data, ImageKind::Executable, PAGE),
+        Err(Error::InvalidFatSlice)
+    );
+    let mut data = universal(true);
+    u64be(&mut data, 16, u64::MAX);
+    assert_eq!(
+        plan(&data, ImageKind::Executable, PAGE),
+        Err(Error::InvalidFatSlice)
+    );
+}
+
+fn dyld_command(path: &[u8]) -> Vec<u8> {
+    let size = (13 + path.len()).next_multiple_of(8);
+    let mut cmd = vec![0; size];
+    put32(&mut cmd, 0, LC_LOAD_DYLINKER);
+    put32(&mut cmd, 4, size as u32);
+    put32(&mut cmd, 8, 12);
+    cmd[12..12 + path.len()].copy_from_slice(path);
+    cmd
+}
+
+fn main_command(entry: u64, stack: u64) -> Vec<u8> {
+    let mut cmd = vec![0; 24];
+    put32(&mut cmd, 0, LC_MAIN);
+    put32(&mut cmd, 4, 24);
+    put64(&mut cmd, 8, entry);
+    put64(&mut cmd, 16, stack);
+    cmd
+}
+
+#[test]
+fn extracts_main_entry_and_guest_dylinker_bytes() {
+    let p = exec(vec![
+        text(),
+        main_command(0x1000, 0x80000),
+        dyld_command(b"/usr/lib/dyld"),
+    ])
+    .unwrap();
+    assert_eq!(
+        p.main_entry,
+        Some(MainEntry {
+            file_offset: 0x1000,
+            address: TEXT + 0x1000,
+            stack_size: 0x80000
+        })
+    );
+    assert_eq!(
+        p.dylinker_path.as_deref(),
+        Some(b"/usr/lib/dyld".as_slice())
+    );
+    assert_eq!(p.slice, 0..2 * PAGE);
+}
+
+#[test]
+fn rejects_bad_main_entry_and_duplicate_entry_command() {
+    for pc in [0, 0x1001, PAGE, u64::MAX] {
+        assert_eq!(
+            exec(vec![text(), main_command(pc, 0)]),
+            Err(Error::InvalidEntry)
+        );
+    }
+    assert_eq!(
+        exec(vec![text(), main_command(0x1000, 0), thread(TEXT + 0x1000)]),
+        Err(Error::DuplicateEntry)
+    );
+    let nonexec = segment(b"__TEXT", TEXT, PAGE, 0, PAGE, 1);
+    assert_eq!(
+        exec(vec![nonexec, main_command(0x1000, 0)]),
+        Err(Error::InvalidEntry)
+    );
+}
+
+#[test]
+fn rejects_bad_dylinker_paths_offsets_and_duplicates() {
+    for path in [b"relative".as_slice(), b"/../dyld", b"/", b"/usr//dyld"] {
+        assert_eq!(
+            exec(vec![text(), dyld_command(path)]),
+            Err(Error::InvalidDylinker)
+        );
+    }
+    let mut cmd = dyld_command(b"/usr/lib/dyld");
+    put32(&mut cmd, 8, u32::MAX);
+    assert_eq!(exec(vec![text(), cmd]), Err(Error::InvalidDylinker));
+    let mut cmd = dyld_command(b"/usr/lib/dyld");
+    cmd[12..]
+        .iter_mut()
+        .filter(|byte| **byte == 0)
+        .for_each(|byte| *byte = b'x');
+    assert_eq!(exec(vec![text(), cmd]), Err(Error::InvalidDylinker));
+    assert_eq!(
+        exec(vec![text(), dyld_command(b"/a"), dyld_command(b"/b")]),
+        Err(Error::DuplicateDylinker)
+    );
+}
