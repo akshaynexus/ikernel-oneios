@@ -38,14 +38,15 @@ type firmwareSet struct {
 }
 
 const (
-	phoneDevice = "iPhone14,7"
+	phoneDevice = "iPhone18,2"
 	macDevice   = "MacBookAir10,1"
 )
 
 // The firmwares install knows, by device. Device.java lists the same IPSW members.
 var firmwares = map[string]firmwareSet{
-	phoneDevice: {ipswSize, systemImage, systemSize, cryptexImage, cryptexSize, deviceTree, deviceTreeSize},
-	"Watch7,1":  {5578255034, "141-08453-168.dmg.aea", 5033164800, "", 0, "DeviceTree.n207sap.im4p", 39613},
+	phoneDevice:  {13155803124, "141-10103-223.dmg.aea", 9261023232, "141-10617-235.dmg.aea", 2415919104, "DeviceTree.v54ap.im4p", 68474},
+	"iPhone14,7": {ipswSize, systemImage, systemSize, cryptexImage, cryptexSize, deviceTree, deviceTreeSize},
+	"Watch7,1":   {5578255034, "141-08453-168.dmg.aea", 5033164800, "", 0, "DeviceTree.n207sap.im4p", 39613},
 	// MacBook Air (M1): macOS 27.2.1 (26B131).
 	macDevice: {25595954706, "141-12228-174.dmg.aea", 11274289152, "141-12293-176.dmg.aea", 2415919104, "DeviceTree.j313ap.im4p", 43208},
 	// iPad mini (6th generation), Wi-Fi: iPadOS 27.2.1 (24B156), laid out as the phone's.

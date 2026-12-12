@@ -11,19 +11,19 @@ import java.nio.file.Files;
 
 /**
  * Each device has its own firmware (tools/fwprep/install.go lists the same members).
- * The iPhone uses files/ itself. Apple Watch, iPad and Mac use files/watch/, files/pad/
+ * The experimental iPhone uses its own directory under files/. Apple Watch, iPad and Mac use files/watch/, files/pad/
  * and files/mac/ respectively. The guide's welcome step or Settings selects one device at
  * a time and records its model in files/device, absent for the phone.
  */
 enum Device {
-    PHONE("iPhone14,7", "iPhone 14", "iPhone", "iOS", "27.2.1", "24B156", null,
-            "https://updates.cdn-apple.com/2026FallFCS/c88fcdd7-5c0b-4f57-81f3-42fc081327fc/"
-                    + "iPhone14,7_27.2.1_24B156_Restore.ipsw",
-            11435790353L,
-            new String[] {"Firmware/all_flash/DeviceTree.d27ap.im4p", "141-09773-235.dmg.aea", "141-10327-223.dmg.aea"},
-            new long[] {51588L, 2415919104L, 8388608000L},
+    PHONE("iPhone18,2", "iPhone 17 Pro Max", "iPhone", "iOS", "27.2.1", "24B156", "phone-iphone18-2",
+            "https://updates.cdn-apple.com/2026FallFCS/5cf23110-0e1e-4f62-aef3-746ff41c71f4/"
+                    + "iPhone18,2_27.2.1_24B156_Restore.ipsw",
+            13155803124L,
+            new String[] {"Firmware/all_flash/DeviceTree.v54ap.im4p", "141-10617-235.dmg.aea", "141-10103-223.dmg.aea"},
+            new long[] {68413L, 2415919104L, 9261023232L},
             new long[] {14_487_942_246L, 7_641_786_443L, 1_500_000_000L, 10_000_000L, 300_000_000L},
-            50_000_000_000L, 1170f / 2532f, 1170),
+            60_000_000_000L, 1320f / 2868f, 1320),
     /** Apple Watch Series 9, 41 mm. Its firmware has no OS cryptex: the shared cache is on the System volume. */
     WATCH("Watch7,1", "Apple Watch Series 9", "Apple Watch", "watchOS", "27.2", "24S118", "watch",
             "https://updates.cdn-apple.com/2026FallFCS/fullrestores/142-48899/8300757E-0764-4393-ACB8-F3B486BF7D19/"

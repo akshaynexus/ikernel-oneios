@@ -4,12 +4,12 @@ package dev.idroid.panel;
 public final class PhoneDisplayTest {
     public static void main(String[] args) {
         if (!new PhoneDisplay(-1, 0).standard()) throw new AssertionError();
-        if (!new PhoneDisplay(390, 3).mode().equals("1170x2532")) throw new AssertionError();
-        if (!new PhoneDisplay(390, 2).mode().equals("780x1688")) throw new AssertionError();
-        PhoneDisplay stock = new PhoneDisplay(390, 3);
+        if (!new PhoneDisplay(440, 3).mode().equals("1320x2868")) throw new AssertionError();
+        if (!new PhoneDisplay(440, 2).mode().equals("880x1912")) throw new AssertionError();
+        PhoneDisplay stock = new PhoneDisplay(440, 3);
         if (stock.effective(java.util.Collections.emptyList()) != null) throw new AssertionError();
         if (!stock.effective(java.util.Arrays.asList("--phone-display", stock.spec(),
-                "--phone-display", "780x1688@2")).mode().equals("780x1688")) throw new AssertionError();
+                "--phone-display", "880x1912@2")).mode().equals("880x1912")) throw new AssertionError();
         try {
             stock.effective(java.util.Arrays.asList("--phone-display", "123x456@2"));
             throw new AssertionError();
