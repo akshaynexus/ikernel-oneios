@@ -28,3 +28,11 @@ the required libraries, guest assets, and driver license notices. Run
 `scripts/build.sh` and then `scripts/build-apk.sh` locally. The kernel, Java
 app, firmware-prep tool, side-by-side package identity, and APK signature are
 built locally. No upstream app code or signing key is copied from the binary.
+
+On the first S24 test, the guest reached SpringBoard but its hardware
+camera-indicator layer failed to initialize. The next build selects Core
+Animation's non-Medina path for V54AP before launch, including on an existing
+prepared image, and leaves Android Camera2 permissions and Android's system
+privacy indicator in place. Camera/microphone indicator rendering inside
+iOS is not yet verified. No reset or firmware download is required for this
+setting. The separate GNSS service crash remains outside this change.

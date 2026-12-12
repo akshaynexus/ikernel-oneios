@@ -895,10 +895,14 @@ func registryCmd(args []string) error {
 			usage()
 		}
 		made, err := refreshRegistry(*root, fl.Arg(0))
+		if err != nil {
+			return err
+		}
 		if made {
 			fmt.Println("registry: made again")
 		}
-		return err
+		// The app runs registry before boot even on a previously prepared image.
+		return prepareVirtualDisplay(*root)
 	}
 	if fl.NArg() != 2 {
 		usage()
