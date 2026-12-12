@@ -15,3 +15,16 @@ Run `cargo test --locked --manifest-path rust/ikernel-ipc/Cargo.toml`.
 This crate isn't wired into the C++ kernel. Send/receive policy, port-space
 validation, translation of errors to Mach return codes, quotas on out-of-line
 data, and device behavior aren't implemented or verified here.
+
+## Local port space
+
+The `rights` module is standalone process-local bookkeeping. Receive rights,
+send user reference counts, distinct send-once names, port sets and dead names
+are tracked independently. Releasing a receiver converts existing local send
+and send-once rights to dead names. Reusing a slot increments the name's
+generation; rather than wrap a stale name into a valid one, the prototype
+retires the slot at exhaustion. It follows iDroid's name layout (24-bit index,
+8-bit low field, dynamic indices starting at 0x10) but deliberately does not
+keep the low field constant on reuse. This is not yet a parity implementation:
+no shared objects or rights transfer, requested names, port-set membership,
+notifications, or C++/guest integration.

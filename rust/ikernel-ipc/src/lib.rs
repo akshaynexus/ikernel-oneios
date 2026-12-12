@@ -4,6 +4,8 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
+pub mod rights;
+
 const HEADER: usize = 24;
 const PORT: usize = 12;
 const WIDE: usize = 16;
