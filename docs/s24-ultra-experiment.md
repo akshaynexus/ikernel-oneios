@@ -47,3 +47,9 @@ The settings-only test still submitted two-plane scanout buffers on the S24.
 The GPU-only XR10 test path keeps CPU layout validation intact and never
 reads planar images as packed pixels. It still needs a phone presentation
 result before it is considered a fix.
+
+The experimental guest stores its root in a nested per-device directory.
+HapticLink now binds beside that root and VolumeLink connects there, matching
+ikernel's endpoints. The stock profile's paths remain the same. This restores
+the transport paths; it does not by itself establish PCM playback or actuator
+behavior on a phone.
