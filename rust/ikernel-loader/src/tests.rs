@@ -805,3 +805,7 @@ mod rooted_input {
         assert_eq!(reader.read(b"/file", 6).unwrap(), b"inside");
     }
 }
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[path = "synthetic_mapping.rs"]
+mod synthetic_mapping;

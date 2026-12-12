@@ -2,7 +2,8 @@
 //! Validation and link-time mapping plans for ARM64 Mach-O images.
 //! This module never maps memory, alters protection, or runs an image.
 
-#![forbid(unsafe_code)]
+#![cfg_attr(not(test), forbid(unsafe_code))]
+#![cfg_attr(test, deny(unsafe_code))]
 
 use std::ops::Range;
 

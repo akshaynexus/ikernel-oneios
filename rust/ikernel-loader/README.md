@@ -79,3 +79,17 @@ mechanism for concurrent hostile renames, injected mounts or hard-linked host
 files. A symlink-based guest image requires an explicit staged regular-file
 path before this reader can use it. Only the Linux host implementation was
 exercised; there is no Android/phone verification.
+
+## Isolated Linux mapping proof
+
+The Linux x86-64 test suite launches a disposable child with only synthetic
+input. The child consumes the byte recipe: it first reserves exact
+`MAP_FIXED_NOREPLACE` ranges with no permissions, keeps the stack guard
+inaccessible, initializes writable non-executable pages, then sets the final
+per-region protection. All leases are dropped if any step fails. Tests inspect
+the actual child mappings and verify the initialized bytes, refusal to replace
+an occupied page, and cleanup after a simulated final-protection failure.
+
+This consumer is test-only and cannot be linked into the production crate.
+It does not execute a guest instruction or parse Apple files. There is no
+Android mapping verification, seccomp/trap setup, signing change or phone boot.
