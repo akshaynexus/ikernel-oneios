@@ -1,4 +1,4 @@
-# Rust Mach message decoder
+# Rust Mach IPC
 
 An allocation-free, slice-only structural decoder for LP64 little-endian Mach
 messages, including mixed-size descriptor arrays. It exposes port names, wire
@@ -12,9 +12,8 @@ Descriptor coverage and the 1,024-entry limit follow
 The implementation uses the layouts only and does not copy APSL source.
 
 Run `cargo test --locked --manifest-path rust/ikernel-ipc/Cargo.toml`.
-This crate isn't wired into the C++ kernel. Send/receive policy, port-space
-validation, translation of errors to Mach return codes, quotas on out-of-line
-data, and device behavior aren't implemented or verified here.
+This crate is independent of the C++ kernel. Trap return codes, quotas on
+out-of-line data, and device behavior remain integration work.
 
 ## Local port space
 
@@ -28,3 +27,24 @@ retires the slot at exhaustion. It follows iDroid's name layout (24-bit index,
 keep the low field constant on reuse. This is not yet a parity implementation:
 no shared objects or rights transfer, requested names, port-set membership,
 notifications, or C++/guest integration.
+
+## Local message delivery
+
+The `queue::LocalIpc` API routes plain inline messages through the local port
+space. Each receiver has a FIFO bounded by message count and queued bytes.
+Sending validates the destination and allocates storage before consuming any
+moving send or send-once right. Releasing a receive right drops its messages
+and capacity accounting before its slot can be reused.
+
+Receive rewrites the header and writes the eight-byte format-0 trailer using
+the layout from iDroid's `kernel/ipc.cpp`. An oversized message stays queued
+when the caller requests large-message handling, with the required size and
+optional receiving name copied out where they fit. A normal short receive
+discards the head. The bounded queue can reject a send where iDroid's
+current queue would accept it. The runner still needs to define its queue
+policy and translate this result to the guest ABI.
+
+Cross-process shared ports, transferred reply and descriptor rights, vouchers,
+port-set delivery, blocking waits and futex wakeups, MIG, and audit trailers
+are beyond this local delivery path. Callers serialize access and provide
+copied or validated host slices. No guest runs through this crate yet.

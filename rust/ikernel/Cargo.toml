@@ -5,3 +5,6 @@ edition = "2021"
 rust-version = "1.87"
 license = "GPL-3.0-or-later"
 publish = false
+
+[target.'cfg(any(target_os = "linux", target_os = "android"))'.dependencies]
+libc = "0.2"

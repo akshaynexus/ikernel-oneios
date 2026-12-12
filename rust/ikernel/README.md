@@ -15,3 +15,10 @@ Run `cargo test --locked --offline` in this crate for host ABI tests.
 The staged loader and Mach IPC libraries in the neighboring crates continue
 to be tested separately. A confined Android runner still needs to validate
 the entry context and dispatch these calls to handlers.
+
+The Linux and Android arena module provides the first shared storage for the
+process model. Trusted engine processes map the same size-sealed memfd and use
+checked atomic slot indices. Their virtual addresses can differ. A host test
+passes the descriptor to a separate process and verifies visibility both ways.
+Port objects, rights tables and blocking notification still need to move onto
+shared storage before cross-process Mach messages can run.

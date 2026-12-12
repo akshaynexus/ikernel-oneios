@@ -174,6 +174,13 @@ impl<const SLOTS: usize> Space<SLOTS> {
         Ok(())
     }
 
+    pub(crate) fn send_once_receiver(&self, name: Name) -> Result<Name, SpaceError> {
+        match self.slots[self.index(name)?].entry {
+            Some(Entry::SendOnce { receive }) => Ok(receive),
+            _ => Err(SpaceError::InvalidRight),
+        }
+    }
+
     fn allocate(&mut self, entry: Entry) -> Result<Name, SpaceError> {
         let capacity = SLOTS.min(INDEX_END - FIRST_INDEX);
         for _ in 0..capacity {
@@ -191,7 +198,7 @@ impl<const SLOTS: usize> Space<SLOTS> {
         Err(SpaceError::NameSpaceFull)
     }
 
-    fn index(&self, name: Name) -> Result<usize, SpaceError> {
+    pub(crate) fn index(&self, name: Name) -> Result<usize, SpaceError> {
         let index = (name.0 >> 8) as usize;
         let generation = name.0 as u8;
         if generation == 0 || !(FIRST_INDEX..INDEX_END).contains(&index) {
