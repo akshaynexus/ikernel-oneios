@@ -15,7 +15,8 @@ final class PhoneDisplay {
         scale = quality == 2 ? 2 : 3;
         width = points * scale;
         // Round in points first so both backing scales have the same layout and even pixels.
-        height = 2 * ((points * 478 + 220) / 440) * scale;
+        // Keep an exact stock iDroid 0.5 mode for like-for-like GPU comparisons.
+        height = (points == 390 ? 844 : 2 * ((points * 478 + 220) / 440)) * scale;
     }
 
     String spec() { return mode() + "@" + scale; }

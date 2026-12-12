@@ -32,7 +32,7 @@ import java.util.zip.ZipFile;
 final class Gpu {
     private static final String TAG = "iDroid";
     /** The host's socket, in the abstract namespace: this app's processes alone may connect. */
-    private static final String SOCKET = "@dev.idroid.panel.gpu";
+    private static final String SOCKET = "@com.akshaynexus.panellab.s24.gpu";
     /** The Metal bundle: the phone's, the watch's, and macOS's (Contents/MacOS layout). */
     private static final String BUNDLE = "assets/gpu/reims-graphics.bundle/";
     private static final String WATCH_BUNDLE = "assets/gpu-watch/reims-graphics.bundle/";
@@ -53,6 +53,17 @@ final class Gpu {
     private static final String SHIM = "libidroid_vulkan.so";
     /** Beside the root: the driver the last host that took a device had, "turnip" or "system". */
     private static final String DRIVER = "gpu-driver";
+
+    private static final String DRIVER_PREF = "gpu_driver_preference";
+
+    static GpuDriverPreference driverPreference(Context c) {
+        return GpuDriverPreference.parse(c.getSharedPreferences("panel", Context.MODE_PRIVATE)
+                .getString(DRIVER_PREF, null));
+    }
+
+    static void saveDriverPreference(Context c, GpuDriverPreference driver) {
+        c.getSharedPreferences("panel", Context.MODE_PRIVATE).edit().putString(DRIVER_PREF, driver.name()).apply();
+    }
 
     enum TurnipMode {
         SAFE(R.string.settings_turnip_safe, "TU_DEBUG=noubwc"),
@@ -212,10 +223,8 @@ final class Gpu {
         boolean carried = carriesTurnip(c);
         boolean last = carried && home != null
                 && Kernel.lines(new File(home, DRIVER)).equals(java.util.Arrays.asList("turnip", stamp(c)));
-        List<Boolean> order = new ArrayList<>();
-        order.add(last);
-        if (carried) order.add(!last);
-        return order;
+        // Make the setup check try the same preference as the boot, without inheriting its cache.
+        return driverPreference(c).order(carried, last);
     }
 
     static boolean carriesTurnip(Context c) {

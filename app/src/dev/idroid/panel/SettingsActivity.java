@@ -219,6 +219,9 @@ public final class SettingsActivity extends Activity {
         if (Gpu.carriesTurnip(this)) {
             Gpu.TurnipMode mode = Gpu.TurnipMode.current(this);
             LinearLayout gpu = group(null);
+            GpuDriverPreference driver = Gpu.driverPreference(this);
+            row(gpu, getString(R.string.settings_gpu_driver), getString(gpuDriverLabel(driver)),
+                    v -> chooseGpuDriver(driver));
             row(gpu, getString(R.string.settings_turnip_mode),
                     getString(R.string.settings_turnip_detail, getString(mode.label)), v -> chooseTurnipMode(mode));
             ui.footer(gpu, Device.current(this).words(getString(R.string.display_next_boot)));
@@ -244,6 +247,24 @@ public final class SettingsActivity extends Activity {
         g = group(null);
         row(g, getString(R.string.settings_about), null, v -> go(Page.ABOUT));
         row(g, getString(R.string.settings_licenses), null, v -> go(Page.LICENSES));
+    }
+
+    private static int gpuDriverLabel(GpuDriverPreference mode) {
+        switch (mode) {
+            case SYSTEM: return R.string.settings_gpu_driver_system;
+            case TURNIP: return R.string.settings_gpu_driver_turnip;
+            default: return R.string.settings_gpu_driver_auto;
+        }
+    }
+
+    private void chooseGpuDriver(GpuDriverPreference current) {
+        GpuDriverPreference[] drivers = GpuDriverPreference.values();
+        String[] labels = new String[drivers.length];
+        for (int i = 0; i < drivers.length; i++) labels[i] = getString(gpuDriverLabel(drivers[i]));
+        ui.choose(getString(R.string.settings_gpu_driver), labels, current.ordinal(), which -> {
+            Gpu.saveDriverPreference(this, drivers[which]);
+            render();
+        });
     }
 
     private void chooseTurnipMode(Gpu.TurnipMode current) {

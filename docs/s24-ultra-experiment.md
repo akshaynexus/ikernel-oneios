@@ -63,3 +63,15 @@ the Android app, not confirmed panel FPS. Both had window-copy waits exceeding
 50 ms. The upstream fixes are not a demonstrated FPS improvement. Retest
 stock and V54AP on the same S24 at matching guest dimensions, driver and
 refresh rate; record both app delivery and panel presentation.
+
+## Comparing GPU drivers without adb edits
+
+PanelLab uses separate abstract GPU and display socket names from stock iDroid.
+Both names used by the PanelLab display listener and its relay match; the
+upstream GPU library and the frame/release-fence protocol are unchanged.
+In Settings, GPU driver chooses Automatic, Qualcomm first, or Mesa Turnip
+first. Both explicit choices keep the other driver as fallback if startup
+fails, and take effect on the next iOS boot. Turnip defaults to uncompressed
+buffers. The existing 440-point, 3× default remains 1320×2868. For a matched
+comparison with stock iDroid 0.5, set Zoom to 390 points and Quality to 3×
+(1170×2532); this does not change which firmware is installed.

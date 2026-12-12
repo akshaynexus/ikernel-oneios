@@ -156,6 +156,10 @@
     <string name="settings_watch_charger_on">随手机充电，闲置时进入床头钟模式</string>
     <string name="settings_watch_charger_off">戴在手上，使用电池</string>
     <string name="settings_device_busy">正在下载或安装固件，请先暂停或等它完成。</string>
+    <string name="settings_gpu_driver">GPU 驱动</string>
+    <string name="settings_gpu_driver_auto">自动</string>
+    <string name="settings_gpu_driver_system">优先使用高通系统驱动</string>
+    <string name="settings_gpu_driver_turnip">优先使用 Mesa Turnip</string>
     <string name="settings_turnip_mode">Turnip GPU 模式</string>
     <string name="settings_turnip_detail">%1$s · 下次启动时生效</string>
     <string name="settings_turnip_safe">安全模式（禁用 UBWC）</string>
