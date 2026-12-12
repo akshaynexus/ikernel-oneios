@@ -11,3 +11,20 @@ firmware is fetched from Apple, not shipped with the project.
 
 Not phone-tested. Sharing a build number does not establish compatibility
 with the iPhone 14 shared-cache patches, device services, or graphics path.
+
+## Linux APK packaging
+
+On Linux, the experimental APK can use the unchanged guest and GPU binaries
+from the exact upstream base (tiann/iDroid commit
+`23408440acd7d2b1155d2ba399cb14f0999a1724`). The corresponding source is in that
+commit's `guest/`, `gpu/`, and `scripts/`, including the GPU source pins and
+patches in `gpu/sources.lock` and `gpu/patches/`. The bytes are from GitHub
+Actions artifact `16611913425` of the already-completed upstream run
+`48962656007`; no workflow is needed to build this fork APK.
+
+Download the existing upstream archive and extract `iDroid-2340844.apk`. Run
+`scripts/stage-upstream-apk-deps.sh PATH_TO_APK` to checksum it and stage only
+the required libraries, guest assets, and driver license notices. Run
+`scripts/build.sh` and then `scripts/build-apk.sh` locally. The kernel, Java
+app, firmware-prep tool, side-by-side package identity, and APK signature are
+built locally. No upstream app code or signing key is copied from the binary.

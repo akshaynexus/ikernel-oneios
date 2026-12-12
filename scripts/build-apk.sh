@@ -93,7 +93,11 @@ if command -v go >/dev/null; then
   MODS="$(go env GOMODCACHE)"
   mkdir -p "$O/assets"
   {
-    echo "== Go $(go env GOVERSION)"; cat "$(go env GOROOT)/LICENSE"; echo
+    GO_LICENSE="${GO_LICENSE_FILE:-$(go env GOROOT)/LICENSE}"
+    if [ ! -r "$GO_LICENSE" ] && [ -z "$GO_LICENSE_FILE" ]; then
+      GO_LICENSE=/usr/share/licenses/go/LICENSE
+    fi
+    echo "== Go $(go env GOVERSION)"; cat "$GO_LICENSE"; echo
     go version -m build/android/fwprep | awk '$1 == "dep" { print $2, $3 }' | while read -r mod ver; do
       dir="$MODS/$(echo "$mod" | sed 's/[A-Z]/!&/g' | tr 'A-Z' 'a-z')@$ver"
       lic="$(ls "$dir"/LICENSE* "$dir"/LICENCE* "$dir"/COPYING* "$dir"/UNLICENSE* 2>/dev/null | head -1)"
