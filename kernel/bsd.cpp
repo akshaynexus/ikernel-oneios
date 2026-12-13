@@ -56,7 +56,6 @@ bool net_call(int n, const uint64_t* a, Sys* out);
 int net_lo_closing(int fd);
 bool net_lo_reconnect(int fd);
 void net_lo_closed(int port);
-void net_fd_closed(int fd);
 bool net_route_fd(int fd);
 Sys net_route_write(int fd, uint64_t buf, size_t len);
 bool net_ioctl(int fd, uint32_t cmd, uint64_t arg, Sys* out);
@@ -219,7 +218,7 @@ Sys do_open(int64_t dirfd, uint64_t p, int dflags, int mode) {
   char host_path[path::kMax];
   bool follow = !(dflags & (d::O_NOFOLLOW_ | d::O_SYMLINK_));
   if (int e = at_path(dirfd, p, follow, host_path)) return Sys::fail(e);
-  int lflags = d::open_flags_to_linux(dflags);
+  int lflags = d::open_flags_to_linux(dflags, host_path);
   if (((lflags & O_ACCMODE) != O_RDONLY || (lflags & (O_CREAT | O_TRUNC | O_APPEND))) &&
       d::is_macos_sealed_host_path(host_path)) {
     return Sys::fail(d::EROFS_);
@@ -380,15 +379,30 @@ int fcntl_flags_from_linux(int l) {
   return r;
 }
 
+Sys duplicated(int from, int to, bool clofork = false) {
+  if (to >= 0) {
+    kevent::socket_duplicated(from, to);
+    necp_duplicated(from, to, clofork);
+  }
+  return host(to);
+}
+
 Sys do_fcntl(const uint64_t* a) {
   int fd = static_cast<int>(a[0]);
   int cmd = static_cast<int>(a[1]);
   uint64_t arg = a[2];
   switch (cmd) {
-    case 0: return host(fcntl(fd, F_DUPFD, static_cast<int>(arg)));
-    case 67: return host(fcntl(fd, F_DUPFD_CLOEXEC, static_cast<int>(arg)));
-    case 1: return host(fcntl(fd, F_GETFD));
-    case 2: return host(fcntl(fd, F_SETFD, static_cast<int>(arg)));
+    case 0: return duplicated(fd, fcntl(fd, F_DUPFD, static_cast<int>(arg)));
+    case 67: return duplicated(fd, fcntl(fd, F_DUPFD_CLOEXEC, static_cast<int>(arg)));
+    case 1: {
+      int flags = fcntl(fd, F_GETFD);
+      return flags < 0 ? host(flags) : Sys::ok(flags | necp_clofork(fd));
+    }
+    case 2: {
+      int r = fcntl(fd, F_SETFD, static_cast<int>(arg));
+      if (!r) necp_clofork(fd, static_cast<int>(arg & 2));
+      return host(r);
+    }
     case 3: {
       int r = fcntl(fd, F_GETFL);
       return r < 0 ? host(r) : Sys::ok(fcntl_flags_from_linux(r));
@@ -1210,7 +1224,7 @@ Sys bsd(Ctx& c, int n, const uint64_t* a) {
       int fd = static_cast<int>(a[0]);
       if (fd == kLogFd) return Sys::fail(d::EBADF_);
       if (fd >= 0) {
-        kevent::fd_closed(fd);
+        if (int err = kevent::fd_closed(fd)) return Sys::fail(err);
         net_fd_closed(fd);
       }
       int lo = fd >= 0 ? net_lo_closing(fd) : -1;
@@ -1246,16 +1260,16 @@ Sys bsd(Ctx& c, int n, const uint64_t* a) {
     case B_open_dprotected_np: return do_open(d::AT_FDCWD_, a[0], static_cast<int>(a[1]), static_cast<int>(a[4]));
     case B_openat_dprotected_np: return do_open(static_cast<int64_t>(a[0]), a[1], static_cast<int>(a[2]), static_cast<int>(a[5]));
     case B_openat: case B_openat_nocancel: return do_open(static_cast<int64_t>(a[0]), a[1], static_cast<int>(a[2]), static_cast<int>(a[3]));
-    case B_dup: return host(dup(static_cast<int>(a[0])));
+    case B_dup: return duplicated(static_cast<int>(a[0]), dup(static_cast<int>(a[0])));
     case B_dup2: {
       int from = static_cast<int>(a[0]), to = static_cast<int>(a[1]), lo = -1;
       if (to == kLogFd) return Sys::fail(d::EBADF_);
       if (from != to && to >= 0 && fcntl(from, F_GETFD) >= 0) {
-        kevent::fd_closed(to);
+        if (int err = kevent::fd_closed(to)) return Sys::fail(err);
         net_fd_closed(to);
         lo = net_lo_closing(to);
       }
-      Sys r = host(dup2(from, to));
+      Sys r = duplicated(from, dup2(from, to));
       net_lo_closed(lo);
       return r;
     }
@@ -1265,11 +1279,12 @@ Sys bsd(Ctx& c, int n, const uint64_t* a) {
       if (from == to) return Sys::fail(d::EINVAL_);
       if (to == kLogFd) return Sys::fail(d::EBADF_);
       if (to >= 0 && fcntl(from, F_GETFD) >= 0) {
-        kevent::fd_closed(to);
+        if (int err = kevent::fd_closed(to)) return Sys::fail(err);
         net_fd_closed(to);
         lo = net_lo_closing(to);
       }
-      Sys r = host(dup3(from, to, (flags & d::O_CLOEXEC_) ? O_CLOEXEC : 0));
+      Sys r = duplicated(from, dup3(from, to, (flags & d::O_CLOEXEC_) ? O_CLOEXEC : 0),
+                         flags & d::O_CLOFORK_);
       net_lo_closed(lo);
       return r;
     }
@@ -1667,37 +1682,22 @@ Sys bsd(Ctx& c, int n, const uint64_t* a) {
       return Sys::ok();
     }
     case B_sigsuspend: case B_sigsuspend_nocancel: {
-      // No guest signals are delivered yet: the thread waits for good (dispatch_main).
-      static uint32_t never = 0;
-      while (true) syscall(SYS_futex, &never, FUTEX_WAIT_PRIVATE, 0, nullptr, nullptr, 0);
+      int err = guest_sigsuspend(c.th, static_cast<uint32_t>(a[0]));
+      return err ? Sys::fail(err) : Sys::ok();
     }
     case B_sigaction: {
-      // Guest handler delivery is not implemented yet, but propagate SIG_DFL/SIG_IGN on
-      // signals whose disposition directly controls Linux kernel behavior (pipes and tty job control).
-      int dsig = static_cast<int>(a[0]);
-      int lsig = proc::darwin_signal_to_linux(dsig);
-      bool sync_host = (lsig == SIGPIPE || lsig == SIGTTOU || lsig == SIGTTIN || lsig == SIGTSTP);
-      if (a[2]) {
-        memset(gp<uint8_t>(a[2]), 0, 16);
-        if (sync_host) {
-          struct sigaction old_sa{};
-          if (sigaction(lsig, nullptr, &old_sa) == 0 && old_sa.sa_handler == SIG_IGN) {
-            uint64_t ign = 1;
-            memcpy(gp<uint8_t>(a[2]), &ign, 8);
-          }
-        }
-      }
-      if (sync_host && a[1]) {
-        uint64_t h = 0;
-        memcpy(&h, gp<uint8_t>(a[1]), 8);
-        if (h == 0 || h == 1) signal(lsig, h == 1 ? SIG_IGN : SIG_DFL);
-      }
-      return Sys::ok();
+      int err = guest_sigaction(static_cast<int>(a[0]), a[1], a[2]);
+      return err ? Sys::fail(err) : Sys::ok();
     }
-    case B_sigprocmask: case B_sigaltstack: case B___pthread_sigmask:
+    case B_sigprocmask: case B___pthread_sigmask: {
+      int err = guest_sigprocmask(c.th, static_cast<int>(a[0]), a[1], a[2]);
+      return err ? Sys::fail(err) : Sys::ok();
+    }
+    case B_sigaltstack: {
+      int err = guest_sigaltstack(c.th, a[0], a[1]);
+      return err ? Sys::fail(err) : Sys::ok();
+    }
     case B___sigwait:
-      // Guest signal delivery is not there yet; record nothing, succeed.
-      if ((n == B_sigprocmask || n == B___pthread_sigmask) && a[2]) memset(gp<uint8_t>(a[2]), 0, 4);
       return Sys::ok();
     case B_kill: return proc::kill(c, a);
     case B___pthread_kill:
@@ -1791,6 +1791,11 @@ Sys bsd(Ctx& c, int n, const uint64_t* a) {
         if (r < 0 && errno != ENOTSUP && errno != EOPNOTSUPP) return Sys::fail(d::err(errno));
         return Sys::ok();
       }
+      // The token format is ikernel's own, shared by issue and consume below.
+      constexpr char prefix[] =
+          "0000000000000000000000000000000000000000000000000000000000000000;"
+          "00;00000000;00000000;00000000;000000000000001a;";
+      constexpr char container_class[] = "com.apple.sandbox.container";
       if (policy && strcmp(policy, "Sandbox") == 0 && call == 5) {
         // SYSCALL_EXTENSION_ISSUE: {ext_class, type, subject, flags, out_buf, pid, pidversion}.
         // Callers (notably secinitd via sandbox_extension_issue_file_to_process) expect a
@@ -1801,15 +1806,15 @@ Sys bsd(Ctx& c, int n, const uint64_t* a) {
         const char* cls = args[0] ? gstr(args[0]) : "com.apple.app-sandbox.read-write";
         const char* subj = args[2] ? gstr(args[2]) : "";
         char tok[2048];
-        int n = snprintf(tok, sizeof tok,
-                         "0000000000000000000000000000000000000000000000000000000000000000;"
-                         "00;00000000;00000000;00000000;000000000000001a;%s;01;0;%s",
-                         cls, subj);
+        int n = snprintf(tok, sizeof tok, "%s%s;01;0;%s", prefix, cls, subj);
         size_t len = (n > 0 && static_cast<size_t>(n) < sizeof tok) ? static_cast<size_t>(n) + 1
                                                                     : sizeof tok;
         tok[len - 1] = '\0';
-        if (!args[4] || !vm::range_in_guest(args[4], len)) return Sys::fail(d::EFAULT_);
-        memcpy(gp<uint8_t>(args[4]), tok, len);
+        if (!copy_out(args[4], tok, len)) return Sys::fail(d::EFAULT_);
+        // macOS secinitd issues this class to a specific pid after spawn. Its HOME is
+        // still the user's home. A file extension alone does not make a container.
+        if (n > 0 && static_cast<size_t>(n) < sizeof tok && !strcmp(cls, container_class))
+          proc::issue_container(static_cast<int32_t>(args[5]), subj);
         return Sys::ok();
       }
       if (policy && strcmp(policy, "Sandbox") == 0 && call == 6) {
@@ -1817,16 +1822,30 @@ Sys bsd(Ctx& c, int n, const uint64_t* a) {
         uint64_t args[3];
         if (!vm::range_in_guest(a[2], sizeof args)) return Sys::fail(d::EFAULT_);
         memcpy(args, gp<uint8_t>(a[2]), sizeof args);
-        if (args[2] && vm::range_in_guest(args[2], 8)) {
+        if (args[2]) {
           static std::atomic<int64_t> next_ext_handle{1};
           int64_t h = next_ext_handle.fetch_add(1, std::memory_order_relaxed);
-          memcpy(gp<uint8_t>(args[2]), &h, 8);
+          if (!copy_out(args[2], &h, sizeof h)) return Sys::fail(d::EFAULT_);
         }
+        // The length includes the trailing NUL. Match the exact class and the path
+        // previously issued to this process before publishing it to call 4.
+        char tok[2048];
+        constexpr char suffix[] = ";01;0;";
+        constexpr size_t off = sizeof prefix + sizeof container_class + sizeof suffix - 3;
+        if (args[1] > off && args[1] <= sizeof tok && copy_in(tok, args[0], args[1]) &&
+            !memcmp(tok, prefix, sizeof prefix - 1) &&
+            !memcmp(tok + sizeof prefix - 1, container_class, sizeof container_class - 1) &&
+            !memcmp(tok + off - (sizeof suffix - 1), suffix, sizeof suffix - 1) &&
+            memchr(tok + off, 0, args[1] - off) == tok + args[1] - 1)
+          proc::consume_container(tok + off);
         return Sys::ok();
       }
       if (policy && strcmp(policy, "Sandbox") == 0) return Sys::ok();
       if (policy && strcmp(policy, "Quarantine") == 0) {
         if (call == 87) return Sys::ok();  // qtn_proc_apply_to_self
+        // macOS xpcproxy sets up process responsibility here. Like call 87 this
+        // is a setter, not a query for an existing quarantine attribute.
+        if (call == 181) return Sys::ok();
         return Sys::fail(d::ENOATTR_);     // no quarantine attribute on proc/file
       }
       ILOG(kMissing, "__mac_syscall %s %u", policy ? policy : "?", call);
