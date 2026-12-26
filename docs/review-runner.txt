@@ -1,0 +1,3 @@
+Review runner environment reference.
+
+See review-runner.md for the variable table and the verification command.
